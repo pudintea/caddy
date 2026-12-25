@@ -1,0 +1,226 @@
+# Cara Install CADDY di Debian, praktik saya di debian 13
+## Tambahkan repository resmi Caddy
+```
+sudo apt update
+
+sudo apt install -y \
+  debian-keyring \
+  debian-archive-keyring \
+  apt-transport-https \
+  curl \
+  gnupg
+```
+Tambahkan GPG key resmi:
+```
+curl -1sLf \
+'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+| sudo gpg --dearmor \
+-o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+```
+Tambahkan repository Caddy:
+```
+curl -1sLf \
+'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+| sudo tee /etc/apt/sources.list.d/caddy-stable.list
+```
+Atur permission:
+```
+sudo chmod o+r \
+/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+
+sudo chmod o+r \
+/etc/apt/sources.list.d/caddy-stable.list
+```
+Install:
+```
+sudo apt update && sudo apt install -y caddy
+```
+Verifikasi instalasi, Cek versi:
+```
+caddy version
+```
+Cek service:
+```
+sudo systemctl status caddy
+```
+Pastikan service aktif:
+```
+sudo systemctl enable caddy
+```
+```
+sudo systemctl start caddy
+```
+Caddy secara otomatis menggunakan systemd service bernama caddy ketika diinstal melalui paket resmi.
+
+Lokasi konfigurasi default:
+```
+/etc/caddy/Caddyfile
+```
+Lokasi penyimpanan data dan sertifikat:
+```
+/var/lib/caddy/
+```
+Jangan menghapus direktori data Caddy karena di sana terdapat data penting, termasuk material sertifikat dan informasi ACME.
+
+## Persiapkan firewall dan DNS
+Sebelum mengaktifkan reverse proxy, pastikan:
+
+Firewall server membuka:
+```
+Port
+80
+TCP
+HTTP 
+443
+TCP
+HTTPS
+
+443
+UDP
+HTTP/3
+```
+Contoh jika menggunakan UFW:
+```
+sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp
+```
+Pastikan juga firewall dari provider VPS membuka port yang sama.
+
+## Pengelolaan domain dan subdomain
+Praktik terbaik untuk mengelola subdomain banyak adalah
+```
+/etc/caddy/
+│
+├── Caddyfile
+│
+└── sites/
+    ├── production/
+    │   ├── app1.caddy
+    │   ├── app2.caddy
+    │   └── api.caddy
+    │
+    ├── staging/
+    │   ├── test1.caddy
+    │   └── test2.caddy
+    │
+    └── infrastructure/
+        ├── grafana.caddy
+        ├── prometheus.caddy
+        └── uptime.caddy
+```
+Konfigurasi utama
+```
+sudo nano /etc/caddy/Caddyfile
+```
+Masukan
+```
+{
+    email admin@domainku.com
+}
+
+import sites/**/*.caddy
+```
+- Email tersebut digunakan untuk proses pengelolaan sertifikat.
+- Perintah import memungkinkan Caddy membaca seluruh file konfigurasi dalam direktori sites.
+- Ini adalah fitur resmi Caddy, bukan trik tambahan
+
+## Contoh Konfigurasi
+Buat konfigurasi pertama:
+```
+sudo nano /etc/caddy/sites/production/app1.caddy
+```
+Masukan
+```
+app1.domainku.com {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+## Cara menerapkan konfigurasi
+Setiap selesai melakukan perubahan, jangan langsung reload tanpa memvalidasi konfigurasi.
+Validasi terlebih dahulu:
+```
+sudo caddy validate \
+--config /etc/caddy/Caddyfile \
+--adapter caddyfile
+```
+Jika tidak ada error, reload:
+```
+sudo systemctl reload caddy
+```
+Periksa status:
+```
+sudo systemctl status caddy
+```
+Periksa log:
+```
+sudo journalctl -u caddy -f
+```
+
+Gunakan localhost untuk backend
+Jika backend berada di server yang sama, utamakan:
+```
+reverse_proxy 127.0.0.1:3000
+```
+
+## Buat Backup
+Buat backup konfigurasi
+Sebelum melakukan perubahan besar:
+```
+sudo tar -czf \
+/root/caddy-backup-$(date +%F-%H%M).tar.gz \
+/etc/caddy
+```
+Sebaiknya backup juga direktori data Caddy secara terjadwal dengan prosedur yang memperhatikan konsistensi data sertifikat.
+
+## Versi konfigurasi Caddy yang saya rekomendasikan untuk Wordpress
+Untuk app1.caddy, saya akan menggunakan versi berikut sebagai baseline:
+```
+app1.domainku.com {
+    # Jika menggunakan cloudflare tls/ssl
+    tls /etc/cloudflare/app1.pem /etc/cloudflare/app1.key
+
+    # Security headers
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+        -Server
+    }
+
+    # Blokir file sensitif
+    @sensitive path_regexp sensitive (?i)(^|/)(\.git|\.env|\.htaccess|\.user\.ini)(/|$)
+    respond @sensitive 404
+
+    # Blokir wp-config
+    @wpconfig path /wp-config.php /wp-config-sample.php
+    respond @wpconfig 404
+
+    # Blokir PHP pada uploads
+    @uploadphp path_regexp uploadphp (?i)^/wp-content/uploads/.*\.php(?:/.*)?$
+    respond @uploadphp 404
+
+    # Reverse proxy
+    reverse_proxy 127.0.0.1:8080
+}
+```
+## Pengujian konfigurasi
+Setelah semua konfigurasi selesai:
+```
+sudo caddy validate \
+  --config /etc/caddy/Caddyfile \
+  --adapter caddyfile
+  ```
+Kemudian:
+```
+sudo systemctl reload caddy
+```
+Tes sertifikat:
+```
+openssl s_client \
+  -connect 127.0.0.1:443 \
+  -servername app1.domainku.com
+  ```
+Tes proteksi uploads:
+```
+curl -I https://app1.domainku.com/wp-content/uploads/test.php
+```
+### Pudin Saepudin
