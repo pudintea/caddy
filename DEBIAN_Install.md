@@ -194,7 +194,43 @@ app1.domainku.com {
     @wpconfig path /wp-config.php /wp-config-sample.php
     respond @wpconfig 404
 
+    # Blokir XML-RPC
+    @xmlrpc path /xmlrpc.php
+    respond @xmlrpc 404
+
     # Blokir PHP pada uploads
+    @uploadphp path_regexp uploadphp (?i)^/wp-content/uploads/.*\.php(?:/.*)?$
+    respond @uploadphp 404
+
+    # Reverse proxy
+    reverse_proxy 127.0.0.1:8080
+}
+```
+Tanpa menggunakan SSL Cloudflare
+```
+app1.domainku.com {
+
+    # Security headers
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+        -Server
+    }
+
+    # Blokir file sensitif
+    @sensitive path_regexp sensitive (?i)(^|/)(\.git|\.env|\.htaccess|\.user\.ini)(/|$)
+    respond @sensitive 404
+
+    # Blokir wp-config
+    @wpconfig path /wp-config.php /wp-config-sample.php
+    respond @wpconfig 404
+
+    # Blokir XML-RPC
+    @xmlrpc path /xmlrpc.php
+    respond @xmlrpc 404
+
+    # Blokir PHP di uploads
     @uploadphp path_regexp uploadphp (?i)^/wp-content/uploads/.*\.php(?:/.*)?$
     respond @uploadphp 404
 
