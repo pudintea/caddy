@@ -202,6 +202,37 @@ app1.domainku.com {
     reverse_proxy 127.0.0.1:8080
 }
 ```
+
+## Atur permission sertifikat Cloudflare
+Ini penting karena file .key adalah private key.
+Pastikan Caddy bisa membaca file sertifikat dan key, tetapi user lain tidak bisa membacanya.
+
+Cek user service Caddy:
+```
+systemctl show caddy -p User -p Group
+```
+Biasanya hasilnya menggunakan user caddy.
+
+Atur permission:
+```
+sudo chown root:caddy /etc/cloudflare
+sudo chmod 750 /etc/cloudflare
+
+sudo chown root:caddy /etc/cloudflare/app1.pem
+sudo chown root:caddy /etc/cloudflare/app1.key
+
+sudo chmod 640 /etc/cloudflare/app1.pem
+sudo chmod 640 /etc/cloudflare/app1.key
+```
+Pastikan Caddy bisa membaca file tersebut:
+```
+sudo -u caddy test -r /etc/cloudflare/app1.key \
+  && echo "Private key readable"
+  ```
+Jangan pernah memberikan permission 777 pada private key.
+```
+Catatan Cloudflare: Jika sertifikat tersebut adalah Cloudflare Origin CA, pastikan DNS record menggunakan proxy Cloudflare (awan oranye), lalu pilih mode SSL/TLS Full (strict). Sertifikat Origin CA memang ditujukan untuk koneksi Cloudflare ke origin, bukan untuk dipercaya langsung oleh browser ketika Cloudflare dilewati
+```
 ## Pengujian konfigurasi
 Setelah semua konfigurasi selesai:
 ```
