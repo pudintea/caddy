@@ -154,6 +154,10 @@ Periksa log:
 ```
 sudo journalctl -u caddy -f
 ```
+Ketika sudah ada perubahan
+```
+sudo caddy fmt --overwrite /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
 
 Gunakan localhost untuk backend
 Jika backend berada di server yang sama, utamakan:
