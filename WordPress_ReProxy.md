@@ -285,6 +285,11 @@ di bagian [caddy-auth].
 Dengan demikian Fail2ban menghitung pelanggaran tanpa melakukan ban yang tidak efektif.
 
 6. Pengujian konfigurasi
+Penting memastikan kepemilikan log,
+```
+sudo chown caddy:caddy /var/log/caddy/access.log
+sudo chmod 640 /var/log/caddy/access.log
+```
 Validasi filter:
 ```
 sudo fail2ban-regex \
