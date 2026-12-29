@@ -25,6 +25,8 @@ sudo nano /etc/caddy/Caddyfile
 Berikut Konfigurasinya
 ```
 {
+    email admin2@gmail.com
+
     servers {
         trusted_proxies static \
             173.245.48.0/20 \
@@ -54,11 +56,7 @@ Berikut Konfigurasinya
     }
 }
 
-{
-    email admin2@gmail.com
-}
-
-# Logging terpusat untuk seluruh subdomain
+# Logging terpusat
 (domain-logs) {
     log {
         output file /var/log/caddy/access.log
@@ -66,6 +64,7 @@ Berikut Konfigurasinya
     }
 }
 
+# Import seluruh konfigurasi subdomain
 import /etc/caddy/sites/sekolah/*.caddy
 import /etc/caddy/sites/kantor/*.caddy
 
@@ -163,3 +162,177 @@ Jalankan pengujian:
 sudo logrotate -d /etc/logrotate.d/caddy-access
 ```
 
+## Instalasi Fail2ban
+```
+sudo apt update
+sudo apt install fail2ban jq -y
+```
+Pastikan Caddy sudah membuat log:
+```
+sudo ls -lh /var/log/caddy/access.log
+```
+Contoh isi log Caddy yang akan kita proses:
+```
+{
+  "request": {
+    "client_ip": "114.xxx.xxx.xxx",
+    "host": "example.com",
+    "uri": "/login"
+  },
+  "status": 401
+}
+```
+Fail2ban akan mengambil IP dari request.client_ip, bukan request.remote_ip.
+
+### Buat filter Caddy
+Buat file:
+```
+/etc/fail2ban/filter.d/caddy-auth.conf
+```
+Masukan
+```
+[Definition]
+failregex = ^.*"client_ip":"<HOST>".*"status":(?:401|403)\b.*$
+ignoreregex =
+```
+Filter ini mendeteksi:
+- HTTP 401: Unauthorized.
+- HTTP 403: Forbidden.
+
+Saya sengaja tidak memasukkan HTTP 404 karena banyak request 404 yang normal, misalnya pengguna membuka URL yang sudah tidak tersedia.
+
+### Buat konfigurasi jail
+Buat file:
+```
+/etc/fail2ban/jail.d/caddy.local
+```
+masukan :
+```
+[caddy-auth]
+enabled = true
+
+filter = caddy-auth
+logpath = /var/log/caddy/access.log
+
+backend = polling
+
+port = http,https
+protocol = tcp
+
+findtime = 10m
+maxretry = 10
+bantime = 1h
+
+usedns = no
+```
+Artinya:
+
+
+4. Konfigurasi logrotate
+Untuk setup ini saya merekomendasikan copytruncate.
+
+Alasannya: Caddy dapat terus menulis ke file log yang sama tanpa perlu membuka ulang file setelah rotasi eksternal.
+Buat:
+```
+/etc/logrotate.d/caddy-access
+```
+Masukan
+```
+/var/log/caddy/access.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su caddy caddy
+}
+```
+Penjelasan:
+- daily: rotasi setiap hari.
+- rotate 14: simpan 14 arsip.
+- compress: kompres arsip.
+- delaycompress: kompres pada rotasi berikutnya.
+- copytruncate: salin log lama lalu kosongkan file aktif tanpa mengganti inode.
+- Dengan kombinasi backend = polling dan copytruncate, Fail2ban tetap memantau file aktif setelah rotasi.
+- Perlu diketahui, copytruncate memiliki kemungkinan kehilangan sedikit baris log jika ada penulisan tepat ketika proses penyalinan berlangsung. Untuk access log, ini biasanya merupakan kompromi yang dapat diterima.
+
+5. PENTING: Cloudflare mengubah cara melakukan ban
+Ada satu hal yang sangat penting untuk server kamu.
+
+Perlu diperhatikan
+Karena semua subdomain menggunakan Cloudflare Proxy, koneksi TCP yang sampai ke VPS berasal dari IP edge Cloudflare.
+Contohnya:
+```
+Pengunjung:       114.xxx.xxx.xxx
+                       |
+                       v
+Cloudflare Edge:  172.64.xxx.xxx
+                       |
+                       v
+Caddy VPS:        menerima koneksi dari Cloudflare
+Caddy bisa mengetahui IP pengunjung asli melalui CF-Connecting-IP.
+```
+Namun, jika Fail2ban menggunakan firewall VPS seperti iptables atau nftables untuk memblokir 114.xxx.xxx.xxx, pemblokiran tersebut tidak otomatis menghentikan pengunjung. Paket yang sampai ke VPS berasal dari IP Cloudflare.
+Solusi yang tepat: Fail2ban harus mengirimkan IP yang terdeteksi ke Cloudflare melalui Cloudflare API, misalnya menggunakan Cloudflare IP Access Rules atau mekanisme WAF yang sesuai.
+Jadi, jangan langsung mengaktifkan action firewall standar untuk jail ini dan menganggap pengunjung sudah terblokir.
+Untuk sementara, kamu bisa menggunakan konfigurasi deteksi saja dengan menambahkan:
+
+action =
+di bagian [caddy-auth].
+
+Dengan demikian Fail2ban menghitung pelanggaran tanpa melakukan ban yang tidak efektif.
+
+6. Pengujian konfigurasi
+Validasi filter:
+```
+sudo fail2ban-regex \
+    /var/log/caddy/access.log \
+    /etc/fail2ban/filter.d/caddy-auth.conf
+Validasi konfigurasi Fail2ban:
+```
+
+```
+sudo fail2ban-client -t
+```
+Restart:
+```
+sudo systemctl enable fail2ban
+sudo systemctl restart fail2ban
+```
+Periksa status:
+```
+sudo fail2ban-client status
+```
+Periksa jail:
+```
+sudo fail2ban-client status caddy-auth
+```
+Uji konfigurasi logrotate tanpa melakukan rotasi:
+```
+sudo logrotate -d /etc/logrotate.d/caddy-access
+```
+7. Struktur file akhir
+Nantinya struktur konfigurasi kamu seperti ini:
+```
+/etc/caddy/
+├── Caddyfile
+└── sites/
+    ├── sekolah/
+    └── kantor/
+
+/var/log/caddy/
+└── access.log
+
+/etc/fail2ban/
+├── filter.d/
+│   └── caddy-auth.conf
+└── jail.d/
+    └── caddy.local
+
+/etc/logrotate.d/
+└── caddy-access
+```
+
+### Selesai
