@@ -117,7 +117,9 @@ Masukan
     email admin@domainku.com
 }
 
-import sites/**/*.caddy
+import /etc/caddy/sites/production/*.caddy
+import /etc/caddy/sites/staging/*.caddy
+import /etc/caddy/sites/infrastructure/*.caddy
 ```
 - Email tersebut digunakan untuk proses pengelolaan sertifikat.
 - Perintah import memungkinkan Caddy membaca seluruh file konfigurasi dalam direktori sites.
